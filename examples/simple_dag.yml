@@ -1,0 +1,36 @@
+# Example YAML configurations for dag-factory
+
+default:
+  owner: "data-team"
+  depends_on_past: false
+  start_date: 2024-01-01
+  email_on_failure: true
+  email_on_retry: false
+  retries: 2
+  retry_delay_sec: 300
+
+dags:
+  simple_example_dag:
+    description: "A simple example DAG with basic bash commands"
+    schedule_interval: "@daily"
+    default_args:
+      owner: "data-team"
+    tasks:
+      hello_world:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: 'echo "Hello World!"'
+
+      print_date:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: "date"
+        dependencies: [hello_world]
+
+      print_random:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: "echo $RANDOM"
+        dependencies: [hello_world]
+
+      final_task:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: 'echo "Pipeline completed!"'
+        dependencies: [print_date, print_random]

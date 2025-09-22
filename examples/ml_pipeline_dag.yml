@@ -1,0 +1,136 @@
+# Machine Learning Pipeline Example
+
+default:
+  owner: "ml-team"
+  depends_on_past: false
+  start_date: 2024-01-01
+  email_on_failure: true
+  email_on_retry: false
+  retries: 2
+  retry_delay_sec: 900
+  catchup: false
+
+dags:
+  ml_training_pipeline:
+    description: "Machine Learning model training and deployment pipeline"
+    schedule_interval: "0 4 * * 1" # Weekly on Monday at 4 AM
+    max_active_runs: 1
+    default_args:
+      owner: "ml-team"
+    tasks:
+      fetch_training_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Fetching training data..."
+          python /ml/scripts/fetch_data.py --output /data/raw/{{ ds }}
+
+      data_preprocessing:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Preprocessing data..."
+          python /ml/scripts/preprocess.py --input /data/raw/{{ ds }} --output /data/processed/{{ ds }}
+        dependencies: [fetch_training_data]
+
+      feature_engineering:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Feature engineering..."
+          python /ml/scripts/feature_engineering.py --input /data/processed/{{ ds }} --output /data/features/{{ ds }}
+        dependencies: [data_preprocessing]
+
+      split_train_test:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Splitting train/test data..."
+          python /ml/scripts/split_data.py --input /data/features/{{ ds }} --output /data/splits/{{ ds }}
+        dependencies: [feature_engineering]
+
+      train_model:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Training ML model..."
+          python /ml/scripts/train_model.py --data /data/splits/{{ ds }} --model-output /models/{{ ds }}
+        dependencies: [split_train_test]
+
+      evaluate_model:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Evaluating model performance..."
+          python /ml/scripts/evaluate_model.py --model /models/{{ ds }} --test-data /data/splits/{{ ds }}/test.csv
+        dependencies: [train_model]
+
+      model_validation:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Validating model against benchmarks..."
+          python /ml/scripts/validate_model.py --model /models/{{ ds }} --threshold 0.85
+        dependencies: [evaluate_model]
+
+      deploy_model:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Deploying model to production..."
+          python /ml/scripts/deploy_model.py --model /models/{{ ds }} --endpoint production
+        dependencies: [model_validation]
+
+      update_model_registry:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Updating model registry..."
+          python /ml/scripts/update_registry.py --model /models/{{ ds }} --version {{ ds }}
+        dependencies: [deploy_model]
+
+      run_model_tests:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Running integration tests..."
+          python /ml/scripts/integration_tests.py --endpoint production
+        dependencies: [deploy_model]
+
+      send_deployment_notification:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Sending deployment notification..."
+          python /ml/scripts/notify_deployment.py --model-version {{ ds }} --status deployed
+        dependencies: [update_model_registry, run_model_tests]
+
+  ml_inference_pipeline:
+    description: "Daily batch inference pipeline"
+    schedule_interval: "0 6 * * *" # Daily at 6 AM
+    max_active_runs: 1
+    default_args:
+      owner: "ml-team"
+    tasks:
+      fetch_inference_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Fetching data for inference..."
+          python /ml/scripts/fetch_inference_data.py --date {{ ds }}
+
+      preprocess_inference_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Preprocessing inference data..."
+          python /ml/scripts/preprocess_inference.py --date {{ ds }}
+        dependencies: [fetch_inference_data]
+
+      run_batch_inference:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Running batch inference..."
+          python /ml/scripts/batch_inference.py --date {{ ds }} --model-endpoint production
+        dependencies: [preprocess_inference_data]
+
+      store_predictions:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Storing predictions..."
+          python /ml/scripts/store_predictions.py --date {{ ds }} --output-table predictions
+        dependencies: [run_batch_inference]
+
+      generate_inference_report:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Generating inference report..."
+          python /ml/scripts/inference_report.py --date {{ ds }}
+        dependencies: [store_predictions]

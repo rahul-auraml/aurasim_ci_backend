@@ -1,0 +1,104 @@
+# Data Processing Pipeline Example
+
+default:
+  owner: "data-engineering"
+  depends_on_past: false
+  start_date: 2024-01-01
+  email_on_failure: true
+  email_on_retry: false
+  retries: 3
+  retry_delay_sec: 600
+  catchup: false
+
+dags:
+  data_processing_pipeline:
+    description: "Daily data processing pipeline with ETL operations"
+    schedule_interval: "0 2 * * *" # Daily at 2 AM UTC
+    max_active_runs: 1
+    default_args:
+      owner: "data-engineering"
+    tasks:
+      check_data_source:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Checking data source availability..."
+          # Add your data source check logic here
+          curl -f http://data-source-api/health || exit 1
+
+      extract_customer_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Extracting customer data..."
+          python /scripts/extract_customers.py --date {{ ds }}
+        dependencies: [check_data_source]
+
+      extract_order_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Extracting order data..."
+          python /scripts/extract_orders.py --date {{ ds }}
+        dependencies: [check_data_source]
+
+      extract_product_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Extracting product data..."
+          python /scripts/extract_products.py --date {{ ds }}
+        dependencies: [check_data_source]
+
+      validate_extracted_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Validating extracted data..."
+          python /scripts/validate_data.py --date {{ ds }}
+        dependencies:
+          [extract_customer_data, extract_order_data, extract_product_data]
+
+      transform_customer_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Transforming customer data..."
+          python /scripts/transform_customers.py --date {{ ds }}
+        dependencies: [validate_extracted_data]
+
+      transform_order_data:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Transforming order data..."
+          python /scripts/transform_orders.py --date {{ ds }}
+        dependencies: [validate_extracted_data]
+
+      create_analytics_tables:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Creating analytics tables..."
+          python /scripts/create_analytics.py --date {{ ds }}
+        dependencies: [transform_customer_data, transform_order_data]
+
+      load_to_warehouse:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Loading data to warehouse..."
+          python /scripts/load_warehouse.py --date {{ ds }}
+        dependencies: [create_analytics_tables]
+
+      generate_reports:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Generating daily reports..."
+          python /scripts/generate_reports.py --date {{ ds }}
+        dependencies: [load_to_warehouse]
+
+      send_notifications:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Sending completion notifications..."
+          python /scripts/send_notifications.py --date {{ ds }} --status success
+        dependencies: [generate_reports]
+
+      cleanup_temp_files:
+        operator: airflow.operators.bash_operator.BashOperator
+        bash_command: |
+          echo "Cleaning up temporary files..."
+          rm -rf /tmp/data_processing_{{ ds }}/*
+        dependencies: [send_notifications]
